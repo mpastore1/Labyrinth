@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Labyrinth</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23161a22'/><path d='M6 6h20v20H10V10h12v12h-8v-8h4' fill='none' stroke='%23e8b04b' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/></svg>">
-<script src="/static/vendor/marked.umd.js"></script>
-<script src="/static/vendor/purify.min.js"></script>
+<script src="/vendor/marked.umd.js"></script>
+<script src="/vendor/purify.min.js"></script>
 <style>
   :root {
     --bg: #0e1015; --panel: #161a22; --panel-2: #1d222c; --line: #2a303c;
@@ -215,8 +215,9 @@ function applyStatus(s) {
   const problems = [];
   const usingClaude = els.model.value.startsWith("claude-");
   if (s.data_error) problems.push(s.data_error);
-  if (usingClaude && !s.has_claude_key) problems.push("No Claude API key. Add ANTHROPIC_API_KEY to .env and restart.");
-  if (!usingClaude) {
+  if (!s.ollama_enabled && !s.has_claude_key) problems.push("No ANTHROPIC_API_KEY set on the server.");
+  else if (usingClaude && !s.has_claude_key) problems.push("No Claude API key. Add ANTHROPIC_API_KEY to .env and restart.");
+  if (!usingClaude && s.ollama_enabled) {
     if (s.ollama_error) problems.push(s.ollama_error);
     else if (!s.local_models.includes(els.model.value)) problems.push(`Model ${els.model.value} isn't installed in Ollama.`);
   }
@@ -224,9 +225,30 @@ function applyStatus(s) {
   showBanner(problems.join("  •  "));
 }
 
+// Every API call goes through here so the password (if the server sets one) is attached.
+async function api(path, options = {}, retried = false) {
+  const headers = Object.assign({}, options.headers || {});
+  const pw = store.get("labyrinth.password");
+  if (pw) headers["X-Labyrinth-Password"] = pw;
+  const res = await fetch(path, Object.assign({}, options, { headers }));
+  if (res.status === 401 && !retried) {
+    const entered = window.prompt(pw ? "Wrong password. Labyrinth password:" : "Labyrinth password:");
+    if (entered) {
+      store.set("labyrinth.password", entered);
+      return api(path, options, true);
+    }
+  }
+  return res;
+}
+
 async function loadStatus(reload = false) {
   try {
-    const r = await fetch(reload ? "/api/reload" : "/api/status", { method: reload ? "POST" : "GET" });
+    const r = await api(reload ? "/api/reload" : "/api/status", { method: reload ? "POST" : "GET" });
+    if (r.status === 401) {
+      showBanner("Password required. Reload the page to enter it.");
+      els.dataText.textContent = "Locked";
+      return;
+    }
     applyStatus(await r.json());
   } catch {
     showBanner("Can't reach the Labyrinth server. Is it still running in Terminal?");
@@ -251,7 +273,7 @@ async function ask(question) {
 
   let answer = "";
   try {
-    const res = await fetch("/api/chat", {
+    const res = await api("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ model: els.model.value, messages: history }),
