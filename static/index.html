@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Labyrinth</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23161a22'/><path d='M6 6h20v20H10V10h12v12h-8v-8h4' fill='none' stroke='%23e8b04b' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/></svg>">
+<script src="/static/vendor/marked.umd.js"></script>
+<script src="/static/vendor/purify.min.js"></script>
+<style>
+  :root {
+    --bg: #0e1015; --panel: #161a22; --panel-2: #1d222c; --line: #2a303c;
+    --text: #e7e9ee; --muted: #8b93a3; --accent: #e8b04b; --accent-ink: #1a1408;
+    --user: #233049; --danger: #ef6b6b; --ok: #5fcf8f;
+    --radius: 14px;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; background: var(--bg); color: var(--text); }
+  body { display: flex; flex-direction: column; }
+
+  header {
+    display: flex; align-items: center; gap: 14px; padding: 14px 22px;
+    border-bottom: 1px solid var(--line); background: var(--panel);
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 650; font-size: 18px; letter-spacing: .2px; }
+  .brand svg { width: 28px; height: 28px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--muted);
+    padding: 5px 11px; border: 1px solid var(--line); border-radius: 999px; white-space: nowrap;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .dot.ok { background: var(--ok); } .dot.bad { background: var(--danger); }
+  .spacer { flex: 1; }
+  select, button { font: inherit; font-size: 13px; color: var(--text); }
+  select {
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: 9px; padding: 6px 10px;
+  }
+  .btn {
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: 9px;
+    padding: 6px 12px; cursor: pointer;
+  }
+  .btn:hover { border-color: #3a4250; }
+
+  main { flex: 1; overflow-y: auto; }
+  .thread { max-width: 820px; margin: 0 auto; padding: 28px 22px 12px; }
+  .banner {
+    max-width: 820px; margin: 16px auto 0; padding: 11px 15px; border-radius: 10px; font-size: 14px;
+    background: #2a1717; border: 1px solid #5a2a2a; color: #f3c3c3; display: none;
+  }
+
+  .empty { text-align: center; color: var(--muted); padding: 9vh 0 3vh; }
+  .empty svg { width: 64px; height: 64px; opacity: .9; }
+  .empty h1 { color: var(--text); font-size: 26px; font-weight: 650; margin: 16px 0 6px; }
+
+  .msg { margin: 0 0 22px; display: flex; }
+  .msg.user { justify-content: flex-end; }
+  .bubble { max-width: 88%; line-height: 1.55; font-size: 15px; }
+  .msg.user .bubble { background: var(--user); padding: 10px 15px; border-radius: var(--radius) var(--radius) 4px var(--radius); white-space: pre-wrap; }
+  .msg.ai .bubble { padding: 2px 2px; }
+  .msg.ai .bubble p:first-child { margin-top: 0; }
+  .msg.ai .bubble table { border-collapse: collapse; margin: 10px 0; font-size: 14px; }
+  .msg.ai .bubble th, .msg.ai .bubble td { border: 1px solid var(--line); padding: 5px 10px; text-align: left; }
+  .msg.ai .bubble th { background: var(--panel-2); }
+  .msg.ai .bubble code { background: var(--panel-2); padding: 1px 5px; border-radius: 5px; }
+  .msg.err .bubble { color: var(--danger); }
+  .thinking { color: var(--muted); font-style: italic; display: inline-flex; gap: 8px; align-items: center; }
+  .thinking::before {
+    content: ""; width: 12px; height: 12px; border-radius: 50%;
+    border: 2px solid var(--muted); border-top-color: var(--accent); animation: spin .8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  footer { padding: 0 22px 20px; }
+  .composer-wrap { max-width: 820px; margin: 0 auto; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+  .chip {
+    background: transparent; border: 1px solid var(--line); border-radius: 999px;
+    padding: 6px 12px; color: var(--muted); cursor: pointer; font-size: 13px;
+  }
+  .chip:hover { color: var(--text); border-color: var(--accent); }
+  .composer {
+    display: flex; gap: 10px; align-items: flex-end; background: var(--panel);
+    border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 10px 10px 16px;
+  }
+  .composer:focus-within { border-color: #4a4230; }
+  textarea {
+    flex: 1; resize: none; border: 0; outline: 0; background: transparent; color: var(--text);
+    font: inherit; font-size: 15px; line-height: 1.5; max-height: 180px; padding: 5px 0;
+  }
+  .send {
+    background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 10px;
+    padding: 8px 16px; font-weight: 650; cursor: pointer;
+  }
+  .send:disabled { opacity: .45; cursor: default; }
+  @media (max-width: 640px) { .hide-sm { display: none; } header { gap: 8px; padding: 12px 14px; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#1d222c"/><path d="M6 6h20v20H10V10h12v12h-8v-8h4" fill="none" stroke="#e8b04b" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    Labyrinth
+  </div>
+  <span class="pill hide-sm"><span id="dataDot" class="dot"></span><span id="dataText">Loading…</span></span>
+  <div class="spacer"></div>
+  <select id="model" title="Model"></select>
+  <button class="btn hide-sm" id="reload">Reload data</button>
+  <button class="btn" id="newChat">New chat</button>
+</header>
+
+<div class="banner" id="banner"></div>
+
+<main id="scroller">
+  <div class="thread" id="thread">
+    <div class="empty" id="empty">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M6 6h20v20H10V10h12v12h-8v-8h4" fill="none" stroke="#e8b04b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <h1>Ask about bike thefts</h1>
+      <div>Answers come from your Supabase data, answered by Claude or a model on your own machine.</div>
+    </div>
+  </div>
+</main>
+
+<footer>
+  <div class="composer-wrap">
+    <div class="chips" id="chips"></div>
+    <div class="composer">
+      <textarea id="input" rows="1" placeholder="Ask a question about the data…"></textarea>
+      <button class="send" id="send">Ask</button>
+    </div>
+  </div>
+</footer>
+
+<script>
+const SUGGESTIONS = [
+  "Summarize the data",
+  "Where do most thefts happen?",
+  "What times or days are riskiest?",
+  "Which bike types are stolen most?",
+];
+
+const $ = (id) => document.getElementById(id);
+const els = {
+  thread: $("thread"), empty: $("empty"), scroller: $("scroller"), input: $("input"),
+  send: $("send"), model: $("model"), banner: $("banner"), dataDot: $("dataDot"),
+  dataText: $("dataText"), chips: $("chips"),
+};
+
+let history = [];
+let busy = false;
+let rowsLoaded = 0;
+
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+};
+
+function escapeHtml(s) {
+  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+function renderMarkdown(text) {
+  if (window.marked && window.DOMPurify) return DOMPurify.sanitize(marked.parse(text));
+  return escapeHtml(text).replace(/\n/g, "<br>");
+}
+function scrollDown() { els.scroller.scrollTop = els.scroller.scrollHeight; }
+
+function addMessage(role, html) {
+  els.empty.style.display = "none";
+  const row = document.createElement("div");
+  row.className = `msg ${role}`;
+  const bubble = document.createElement("div");
+  bubble.className = "bubble";
+  bubble.innerHTML = html;
+  row.appendChild(bubble);
+  els.thread.appendChild(row);
+  scrollDown();
+  return { row, bubble };
+}
+
+function showBanner(text) {
+  els.banner.textContent = text || "";
+  els.banner.style.display = text ? "block" : "none";
+}
+
+function applyStatus(s) {
+  rowsLoaded = s.rows;
+  els.dataText.textContent = s.data_error && !s.rows ? "Data not loaded" : `${s.rows.toLocaleString()} rows · ${s.table}`;
+  els.dataDot.className = "dot " + (s.rows ? "ok" : "bad");
+
+  const saved = store.get("labyrinth.model");
+  const current = els.model.value || saved || s.default_model;
+  els.model.innerHTML = "";
+  const groups = [["Claude (API)", s.claude_models], ["Local (Ollama)", s.local_models]];
+  let names = [];
+  for (const [label, list] of groups) {
+    if (!list.length) continue;
+    const g = document.createElement("optgroup");
+    g.label = label;
+    for (const name of list) {
+      const opt = document.createElement("option");
+      opt.value = opt.textContent = name;
+      g.appendChild(opt);
+    }
+    els.model.appendChild(g);
+    names = names.concat(list);
+  }
+  if (!names.length) {
+    names = [s.default_model];
+    const opt = document.createElement("option");
+    opt.value = opt.textContent = s.default_model;
+    els.model.appendChild(opt);
+  }
+  els.model.value = names.includes(current) ? current : (names.includes(s.default_model) ? s.default_model : names[0]);
+
+  const problems = [];
+  const usingClaude = els.model.value.startsWith("claude-");
+  if (s.data_error) problems.push(s.data_error);
+  if (usingClaude && !s.has_claude_key) problems.push("No Claude API key. Add ANTHROPIC_API_KEY to .env and restart.");
+  if (!usingClaude) {
+    if (s.ollama_error) problems.push(s.ollama_error);
+    else if (!s.local_models.includes(els.model.value)) problems.push(`Model ${els.model.value} isn't installed in Ollama.`);
+  }
+  if (!s.data_error && s.rows === 0) problems.push("0 rows returned. If the table has data, add an RLS policy allowing SELECT for the anon role.");
+  showBanner(problems.join("  •  "));
+}
+
+async function loadStatus(reload = false) {
+  try {
+    const r = await fetch(reload ? "/api/reload" : "/api/status", { method: reload ? "POST" : "GET" });
+    applyStatus(await r.json());
+  } catch {
+    showBanner("Can't reach the Labyrinth server. Is it still running in Terminal?");
+  }
+}
+
+function setBusy(b) {
+  busy = b;
+  els.send.disabled = b;
+}
+
+async function ask(question) {
+  question = question.trim();
+  if (!question || busy) return;
+  els.input.value = "";
+  autoGrow();
+
+  addMessage("user", escapeHtml(question));
+  history.push({ role: "user", content: question });
+  const { row, bubble } = addMessage("ai", '<span class="thinking">Thinking</span>');
+  setBusy(true);
+
+  let answer = "";
+  try {
+    const res = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: els.model.value, messages: history }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || `Server error ${res.status}`);
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let nl;
+      while ((nl = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, nl).trim();
+        buffer = buffer.slice(nl + 1);
+        if (!line) continue;
+        const ev = JSON.parse(line);
+        if (ev.type === "token") {
+          answer += ev.text;
+          bubble.innerHTML = renderMarkdown(answer);
+          scrollDown();
+        } else if (ev.type === "error") {
+          throw new Error(ev.text);
+        }
+      }
+    }
+    if (!answer) bubble.innerHTML = '<em style="color:var(--muted)">(no answer)</em>';
+    history.push({ role: "assistant", content: answer });
+  } catch (e) {
+    history.pop();
+    if (answer) history.push({ role: "user", content: question }, { role: "assistant", content: answer });
+    row.classList.add("err");
+    bubble.innerHTML = (answer ? renderMarkdown(answer) : "") + "<p>⚠️ " + escapeHtml(e.message) + "</p>";
+  } finally {
+    setBusy(false);
+    els.input.focus();
+  }
+}
+
+function autoGrow() {
+  els.input.style.height = "auto";
+  els.input.style.height = Math.min(els.input.scrollHeight, 180) + "px";
+}
+
+// wiring
+for (const s of SUGGESTIONS) {
+  const b = document.createElement("button");
+  b.className = "chip";
+  b.textContent = s;
+  b.onclick = () => ask(s);
+  els.chips.appendChild(b);
+}
+els.send.onclick = () => ask(els.input.value);
+els.input.addEventListener("input", autoGrow);
+els.input.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); ask(els.input.value); }
+});
+els.model.onchange = () => { store.set("labyrinth.model", els.model.value); loadStatus(); };
+$("reload").onclick = () => { els.dataText.textContent = "Reloading…"; loadStatus(true); };
+$("newChat").onclick = () => {
+  if (busy) return;
+  history = [];
+  els.thread.querySelectorAll(".msg").forEach((n) => n.remove());
+  els.empty.style.display = "";
+};
+
+loadStatus();
+els.input.focus();
+</script>
+</body>
+</html>
