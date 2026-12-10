@@ -8,6 +8,7 @@ Run:  python app.py   then open http://localhost:8000
 from __future__ import annotations
 
 import csv
+import hmac
 import io
 import json
 import os
@@ -37,6 +38,11 @@ CFG = {
     "max_rows": int(os.getenv("MAX_ROWS", "2000")),
     "context_chars": int(os.getenv("CONTEXT_CHARS", "24000")),
 }
+# On Vercel there is no Ollama next to the server, so local models are off unless OLLAMA_URL is set.
+CFG["ollama_enabled"] = bool(os.getenv("OLLAMA_URL")) or not os.getenv("VERCEL")
+CFG["app_password"] = os.getenv("APP_PASSWORD", "")
+CFG["data_ttl"] = int(os.getenv("DATA_TTL_SECONDS", "600"))
+
 CFG["model"] = os.getenv("DEFAULT_MODEL") or (
     CFG["claude_models"][0] if CFG["anthropic_key"] and CFG["claude_models"] else CFG["ollama_model"])
 
@@ -152,6 +158,7 @@ class DataStore:
         self.context = ""
         self.error: str | None = None
         self.loaded_at: float | None = None
+        self.failed_at: float | None = None
 
     def reload(self):
         try:
@@ -159,10 +166,19 @@ class DataStore:
             ctx = build_context(rows, CFG["table"], CFG["context_chars"])
         except Exception as e:  # keep the old data if a reload fails
             with self.lock:
-                self.error = str(e)
+                self.error, self.failed_at = str(e), time.time()
             return
         with self.lock:
             self.rows, self.context, self.error, self.loaded_at = rows, ctx, None, time.time()
+
+    def ensure_loaded(self):
+        """Load on first use, and refresh when the data is older than DATA_TTL_SECONDS.
+        (On Vercel, main() never runs, so this is what loads the data.)"""
+        with self.lock:
+            fresh = self.loaded_at and time.time() - self.loaded_at < CFG["data_ttl"]
+            recent_fail = self.error and self.failed_at and time.time() - self.failed_at < 15
+        if not fresh and not recent_fail:
+            self.reload()
 
     def snapshot(self):
         with self.lock:
@@ -236,7 +252,8 @@ def claude_chat_stream(model: str, system: str, history: list[dict]):
 
 
 # --------------------------------------------------------------------------- web
-app = Flask(__name__, static_folder=str(BASE_DIR / "static"), static_url_path="/static")
+# Locally Flask serves public/; on Vercel the CDN serves public/ directly.
+app = Flask(__name__, static_folder=str(BASE_DIR / "public"), static_url_path="")
 
 
 @app.get("/")
@@ -244,18 +261,33 @@ def index():
     return send_from_directory(app.static_folder, "index.html")
 
 
+@app.before_request
+def require_password():
+    """If APP_PASSWORD is set, every /api call must send it (header X-Labyrinth-Password)."""
+    if not CFG["app_password"] or not request.path.startswith("/api/"):
+        return None
+    given = request.headers.get("X-Labyrinth-Password", "")
+    if hmac.compare_digest(given.encode(), CFG["app_password"].encode()):
+        return None
+    return jsonify(error="Password required", auth=True), 401
+
+
 @app.get("/api/status")
 def status():
+    store.ensure_loaded()
     count, _, error, loaded_at = store.snapshot()
-    try:
-        local, ollama_error = ollama_models(), None
-    except Exception:
-        local, ollama_error = [], f"Can't reach Ollama at {CFG['ollama_url']}. Start it with: ollama serve"
+    local, ollama_error = [], None
+    if CFG["ollama_enabled"]:
+        try:
+            local = ollama_models()
+        except Exception:
+            ollama_error = f"Can't reach Ollama at {CFG['ollama_url']}. Start it with: ollama serve"
     claude = CFG["claude_models"] if CFG["anthropic_key"] else []
     return jsonify(
         table=CFG["table"], rows=count, data_error=error, loaded_at=loaded_at,
         claude_models=claude, local_models=local, default_model=CFG["model"],
-        ollama_error=ollama_error, has_claude_key=bool(CFG["anthropic_key"]),
+        ollama_error=ollama_error, ollama_enabled=CFG["ollama_enabled"],
+        has_claude_key=bool(CFG["anthropic_key"]),
     )
 
 
@@ -279,12 +311,15 @@ def chat():
     if not history or history[-1]["role"] != "user":
         return jsonify(error="Send a question."), 400
 
+    store.ensure_loaded()
     count, context, error, _ = store.snapshot()
     if not count:
         return jsonify(error=error or "No data loaded yet."), 400
 
     system = SYSTEM_PROMPT.format(model=model, context=context)
 
+    if not is_claude(model) and not CFG["ollama_enabled"]:
+        return jsonify(error="Local models aren't available on this server. Pick a Claude model."), 400
     if is_claude(model):
         stream = claude_chat_stream(model, system, history)
     else:
